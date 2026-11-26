@@ -39,12 +39,29 @@
             <!-- removeAll: intent-filters only pair with lower-priority ones of
                  byte-identical content, so partial matching can't drop HOME.
                  Clear the activity's filters (HOME launcher + TPMS-USB stick
-                 auto-launch — neither is needed by the bench experiment) and
-                 re-add a plain app icon filter. -->
+                 auto-launch), then re-add BOTH a plain app icon filter and a
+                 HOME candidate filter.
+                 HOME re-added round 11 (2026-11-26): the original removal (2026-11-17)
+                 was about two identically-named launchers confusing the vendor drawer.
+                 That trap is gone (distinct label, deliberate role switch), and the
+                 bench end-state wants this uid-1000 build AS the home screen so the
+                 EMBED cards are the live cockpit UI. The 2026-11-17 drawer caveat
+                 still applies: the SPD drawer hides CATEGORY_HOME apps, so after
+                 this install the ONLY way to launch it is to make it the home app
+                 FIRST — do that from the NORMAL Open Launcher's
+                 Settings ▸ Permissions ▸ "Set as Default Launcher" (its role dialog
+                 lists every HOME candidate, including this one). Revert anytime:
+                 pick the normal launcher in the same dialog, or
+                 `adb shell cmd package set-home-activity com.openlauncher.app/.MainActivity`. -->
             <intent-filter tools:node="removeAll" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
     </application>
