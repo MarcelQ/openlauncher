@@ -323,3 +323,57 @@ here — never copy them into code, issues or commits.
   gyro-uncal=16, device-orientation=27, accel-uncal=35). Still open: an SPD radio backend
   (MediaSession fallback works meanwhile), SWC decoding from `SWC_VOLTAGE_*`, run-state from
   `SPD_ACC_OFF_TIME`/`SETTING_CURRENT_VOLTAGE`.
+
+## CAN bus and vehicle data — verdict and rules (forensics 2026-12-06; full report `docs\can-bus-forensics.md`)
+
+- **This unit has no CAN hardware of any kind.** CONFIRMED at five independent layers of the local
+  capture (`reference\unit-20261118\`): kernel `# CONFIG_CAN is not set` (no SocketCAN core → no
+  `PF_CAN`, no `can0`, no controller drivers), zero CAN controller/transceiver nodes across 3 base
+  DTBs + 17 overlays, no CAN HAL, no CAN service, and **zero CAN traffic in 128k lines** of dmesg +
+  logcat. `SETTING_CANBOX_VERSION` is empty (no vendor box fitted). Never plan a "read `can0`"
+  feature — there is nothing to read, and no kernel rebuild adds silicon.
+- **No Suzuki support anywhere in the vendor stack:** the vendor CANBOX/protocol-box database
+  (`CarModel.xml`, 10 box makers × 128 makes / 1226 models) contains **no** Suzuki, Jimny, Maruti,
+  Vitara, Baleno, Swift or Ertiga entry (searched in Latin and Chinese 铃木/吉姆尼). The launcher has
+  no CAN feature at all today.
+- **So vehicle-bus access needs exactly one extra component** (transceiver + controller) permanently
+  behind the head unit — not an OBD dongle. Two compatible options: **A** ESP32 (on-chip CAN) +
+  SN65HVD230/TJA1050, fed from switched +12 V, frames to the launcher over the unit's own Wi-Fi
+  hotspot (no USB port, no signing, no ROM change); **B** a **listen-only** USB-CAN module
+  (CDC-ACM/CH340/CP210x — `CONFIG_USB_ACM=y`, `CONFIG_USB_SERIAL=y` are in the kernel and the TPMS
+  receiver already proves the userspace path) on the **internal 4-port USB-2 hub** (`1a40:0101`)
+  where only one port is used (`1a86:7523` TPMS), so a module does not burn the TPMS port.
+  Rejected: vendor SPD CANBOX (no Suzuki entry, proprietary protocol, and its UART side is
+  SELinux-closed — only `system_app`/`SpdHalServer` may open `serial_device`/`usb_serial_device`;
+  there is no appdomain rule, so an app cannot open those nodes), platform-signed UART workarounds
+  (bench-only, and the loom pin is UART anyway), reflashing a kernel with `CONFIG_CAN`.
+- **Gate before any CAN code:** three multimeter tests decide whether the open tail-loom pair is the
+  car's bus at all — ≈60 Ω H↔L powered off, continuity to OBD-II pin 6 (CAN-H) and pin 14 (CAN-L),
+  DC levels with ignition ON (CAN-H ≈2.5–2.75 V, CAN-L ≈1.25–1.5 V, ≈2 V across). Never feed CAN
+  levels into the unit's QUP UART pins (SoC-level logic, not transceiver-wired).
+- **Direct-tap safety rules (non-negotiable):** listen-only/silent mode (a normal CAN tool joins in
+  with ACKs on a live vehicle bus); do **not** add a third 120 Ω terminator (both bus ends are
+  already terminated); tap at a connector without cutting wires, keep the twisted pair, fuse the
+  +12 V feed, common ground with the head unit. Diagnostics, if ever polled, are **read-only**
+  (`1A/18/19/21/22/3E`) behind an off-by-default switch — the ABS module's `30 …` commands
+  physically actuate brake valves and the pump and must never be sendable by our code.
+- **Every Jimny signal ID in that report is third-party and unverified on our car** (bigjimny.com is
+  other owners' OBD/scan-tool and PCAN reports; on the Jimny the passive broadcasts and the
+  diagnostic replies are different worlds because the central gateway keeps everyday broadcasts off
+  the OBD socket — which is exactly why a direct tap is the right instinct). Implementation rule:
+  capture raw frames on **our own JB74** first (idle, drive, 2H→4H→4L→2H, reverse, brake, lights),
+  decode offline, build the signal table from our own log, and render any unconfirmed value as `—`,
+  never as a plausible number.
+- **Vehicle data that already works with zero new hardware** (CONFIRMED on the unit): the 12 V rail
+  from the unit's own MCU (`SETTING_CURRENT_VOLTAGE = 121` → 12.1 V, watchable with a
+  ContentObserver), ACC/ignition state (`SPD_ACC_OFF_TIME`), and the MCU's resistor-ladder ADC
+  inputs — the latter are a place to wire physical gear/4WD switches if a signal never shows up on
+  the bus.
+- **Implementation shape when the hardware arrives:** a `canbus\` package mirroring the proven TPMS
+  layering (transport / framing / signal DB / snapshot / alarms / card), a `"VEHICLE"` card,
+  `/vehicle.json` on the existing TPMS phone web server, and Diagnostics probes. JVM tests cover
+  framing and math; the transport and the card need the car.
+- **Still unverified (say so in any PR):** those loom pins, live `ip link`/`/dev` state, whether the
+  exported `com.spd.carinfo` service is bindable by a third-party app, 500 kbit/s timing over this
+  unit's USB/Wi-Fi path, and every Jimny signal. Nothing on the unit or in
+  `reference\unit-20261118\` was modified during this analysis.
